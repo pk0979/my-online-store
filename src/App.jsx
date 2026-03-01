@@ -20,7 +20,8 @@ import {
   Tag,
   Package,
   ClipboardList,
-  Clock
+  Clock,
+  AlertTriangle
 } from 'lucide-react';
 
 // --- FIREBASE IMPORTS ---
@@ -38,7 +39,7 @@ try {
   if (typeof __firebase_config !== 'undefined') {
     firebaseConfig = JSON.parse(__firebase_config);
   } else {
-    // Cấu hình Firebase thực tế của bạn cho Vercel/Local
+    // Cấu hình Firebase thực tế của bạn
     firebaseConfig = {
       apiKey: "AIzaSyCFYOUbcWPBmPi6Q1e7wpI91HfsjlJOpAI",
       authDomain: "app-ban-hang-online-8ae69.firebaseapp.com",
@@ -130,6 +131,7 @@ export default function App() {
   const [isLoading, setIsLoading] = useState(true);
   const [isPlacingOrder, setIsPlacingOrder] = useState(false);
   const [isAdminMode, setIsAdminMode] = useState(false);
+  const [permissionError, setPermissionError] = useState(false); // STATE XỬ LÝ LỖI PHÂN QUYỀN
 
   // Phân loại sản phẩm
   const pendingProducts = useMemo(() => products.filter(p => p.status === 'pending'), [products]);
@@ -146,7 +148,7 @@ export default function App() {
           await signInAnonymously(auth);
         }
       } catch (error) {
-        console.error("Lỗi Auth:", error);
+        console.error("Lỗi Auth, nhưng ứng dụng vẫn sẽ tiếp tục tải:", error);
       }
     };
     initAuth();
@@ -157,7 +159,19 @@ export default function App() {
 
   // --- 2. ĐỌC DỮ LIỆU TỪ FIREBASE THỜI GIAN THỰC ---
   useEffect(() => {
-    if (!user || !db) return;
+    if (!db) {
+      setIsLoading(false);
+      return;
+    }
+
+    // Hàm xử lý lỗi Permission Denied từ Firebase
+    const handleFirestoreError = (error) => {
+      console.error("Firestore Error:", error);
+      if (error.code === 'permission-denied') {
+        setPermissionError(true);
+      }
+      setIsLoading(false);
+    };
 
     // Đọc danh mục
     const categoriesRef = doc(db, 'artifacts', appId, 'public', 'data', 'store_settings', 'categories');
@@ -165,10 +179,10 @@ export default function App() {
       if (docSnap.exists() && docSnap.data().list) {
         setCategories(docSnap.data().list);
       } else {
-        setDoc(categoriesRef, { list: DEFAULT_CATEGORIES });
+        setDoc(categoriesRef, { list: DEFAULT_CATEGORIES }).catch(handleFirestoreError);
         setCategories(DEFAULT_CATEGORIES);
       }
-    });
+    }, handleFirestoreError);
 
     // Đọc sản phẩm
     const productsRef = collection(db, 'artifacts', appId, 'public', 'data', 'products');
@@ -179,7 +193,10 @@ export default function App() {
             await setDoc(doc(productsRef, p.id.toString()), p);
           }
         } catch (err) {
+          console.error("Mồi dữ liệu thất bại", err);
+          if (err.code === 'permission-denied') setPermissionError(true);
           setProducts(INITIAL_PRODUCTS); 
+        } finally {
           setIsLoading(false);
         }
       } else {
@@ -194,10 +211,7 @@ export default function App() {
         setProducts(loadedProducts);
         setIsLoading(false);
       }
-    }, () => {
-      setProducts(INITIAL_PRODUCTS); 
-      setIsLoading(false);
-    });
+    }, handleFirestoreError);
 
     // Đọc đơn hàng
     const ordersRef = collection(db, 'artifacts', appId, 'public', 'data', 'orders');
@@ -208,7 +222,7 @@ export default function App() {
       });
       loadedOrders.sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
       setOrders(loadedOrders);
-    });
+    }, handleFirestoreError);
 
     return () => {
       unsubCategories();
@@ -216,6 +230,12 @@ export default function App() {
       unsubOrders();
     };
   }, [user]);
+
+  // Giải pháp dự phòng: Tắt loading nếu treo
+  useEffect(() => {
+    const timer = setTimeout(() => setIsLoading(false), 5000);
+    return () => clearTimeout(timer);
+  }, []);
 
   // --- LOGIC GIỎ HÀNG ---
   const addToCart = (product) => {
@@ -264,12 +284,10 @@ export default function App() {
   // --- XỬ LÝ ĐẶT HÀNG ---
   const handleCheckout = async (e) => {
     e.preventDefault();
-    if (!user) return;
-
     setIsPlacingOrder(true);
     const formData = new FormData(e.target);
     const orderData = {
-      userId: user.uid,
+      userId: user?.uid || 'khach_vang_lai_' + Date.now(), 
       items: cart,
       total: cartTotal,
       customerInfo: {
@@ -289,7 +307,11 @@ export default function App() {
       setCurrentView('success');
     } catch (error) {
       console.error("Lỗi đặt hàng:", error);
-      alert("Có lỗi xảy ra, vui lòng thử lại!");
+      if (error.code === 'permission-denied') {
+         alert("Lỗi: Không có quyền ghi vào Cơ sở dữ liệu! Vui lòng kiểm tra lại Rules Firebase.");
+      } else {
+         alert("Có lỗi xảy ra, vui lòng thử lại!");
+      }
     } finally {
       setIsPlacingOrder(false);
     }
@@ -299,7 +321,6 @@ export default function App() {
   // CÁC COMPONENT GIAO DIỆN CON
   // ==========================================
 
-  // Cảnh báo nếu đem code ra ngoài mà chưa điền cấu hình Firebase
   if (!app || !firebaseConfig.apiKey) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 text-red-600 p-4 text-center">
@@ -312,11 +333,37 @@ export default function App() {
     );
   }
 
+  // --- HIỂN THỊ LỖI PHÂN QUYỀN (PERMISSION DENIED) ---
+  if (permissionError) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 text-red-600 p-6 text-center">
+        <AlertTriangle className="h-16 w-16 mb-4 text-red-500 animate-pulse" />
+        <h1 className="text-2xl font-bold mb-3 text-gray-900">Lỗi Truy Cập Cơ Sở Dữ Liệu</h1>
+        <p className="text-gray-700 max-w-md mb-6 leading-relaxed">
+          Ứng dụng của bạn đang bị chặn không thể đọc/ghi dữ liệu. Bạn cần mở khóa <b>Rules (Quy tắc)</b> trên Firebase.
+        </p>
+        <div className="bg-gray-900 text-gray-100 p-6 rounded-2xl w-full max-w-lg text-left shadow-xl overflow-x-auto text-sm font-mono leading-loose">
+          <span className="text-green-400">rules_version</span> = <span className="text-yellow-300">'2'</span>;<br/>
+          <span className="text-blue-400">service</span> cloud.firestore {'{'}<br/>
+          &nbsp;&nbsp;<span className="text-blue-400">match</span> /databases/{'{database}'}/documents {'{'}<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;<span className="text-blue-400">match</span> /{'{document=**}'} {'{'}<br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;<span className="text-green-400 font-bold">allow read, write: if true;</span><br/>
+          &nbsp;&nbsp;&nbsp;&nbsp;{'}'}<br/>
+          &nbsp;&nbsp;{'}'}<br/>
+          {'}'}
+        </div>
+        <p className="text-gray-500 mt-6 text-sm">
+          Hãy vào Firebase Console &gt; Firestore Database &gt; Tab "Rules", dán đoạn mã trên và bấm Publish. Sau đó tải lại trang này nhé!
+        </p>
+      </div>
+    );
+  }
+
   if (isLoading) {
     return (
       <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 text-blue-600">
         <Loader2 className="h-12 w-12 animate-spin mb-4" />
-        <p className="font-medium text-gray-600">Đang tải dữ liệu từ máy chủ...</p>
+        <p className="font-medium text-gray-600">Đang kết nối máy chủ...</p>
       </div>
     );
   }
@@ -667,7 +714,6 @@ export default function App() {
 
     const handleAddProduct = async (e) => {
       e.preventDefault();
-      if (!user) return;
       setIsSubmitting(true);
       const formData = new FormData(e.target);
       const newId = Date.now(); 
@@ -690,6 +736,9 @@ export default function App() {
         setTimeout(() => navigateTo('home'), 2000);
       } catch (error) {
         console.error("Lỗi:", error);
+        if (error.code === 'permission-denied') {
+          alert("Lỗi: Không có quyền thêm sản phẩm. Vui lòng mở khoá Firebase Rules!");
+        }
       } finally {
         setIsSubmitting(false);
       }
