@@ -29,23 +29,34 @@ import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged }
 import { getFirestore, collection, doc, setDoc, addDoc, onSnapshot, updateDoc, deleteDoc } from 'firebase/firestore';
 
 // ==========================================
-// CẤU HÌNH FIREBASE (DÀNH CHO CANVAS)
+// CẤU HÌNH FIREBASE
 // ==========================================
-// Đã khôi phục cấu hình nội bộ để app chạy trực tiếp được tại đây. 
-// Nếu bạn đem code ra máy tính để đưa lên Vercel, hãy xóa khối này và dán cấu hình Firebase của bạn vào.
-const firebaseConfig = {
-  apiKey: "AIzaSyCFYOUbcWPBmPi6Q1e7wpI91HfsjlJOpAI",
-  authDomain: "app-ban-hang-online-8ae69.firebaseapp.com",
-  projectId: "app-ban-hang-online-8ae69",
-  storageBucket: "app-ban-hang-online-8ae69.firebasestorage.app",
-  messagingSenderId: "462688254386",
-  appId: "1:462688254386:web:07d7e96d41cbc69ef54cab",
-  measurementId: "G-7T6SGLPXE0"
-};
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
-const db = getFirestore(app);
-const appId = "cua-hang-cua-toi"; // Đặt 1 cái tên bất kỳ viết liền không dấu
+let app, auth, db;
+let firebaseConfig = {};
+
+try {
+  if (typeof __firebase_config !== 'undefined') {
+    firebaseConfig = JSON.parse(__firebase_config);
+  } else {
+    // Cấu hình Firebase thực tế của bạn cho Vercel/Local
+    firebaseConfig = {
+      apiKey: "AIzaSyCFYOUbcWPBmPi6Q1e7wpI91HfsjlJOpAI",
+      authDomain: "app-ban-hang-online-8ae69.firebaseapp.com",
+      projectId: "app-ban-hang-online-8ae69",
+      storageBucket: "app-ban-hang-online-8ae69.firebasestorage.app",
+      messagingSenderId: "462688254386",
+      appId: "1:462688254386:web:07d7e96d41cbc69ef54cab",
+      measurementId: "G-7T6SGLPXE0"
+    };
+  }
+  app = initializeApp(firebaseConfig);
+  auth = getAuth(app);
+  db = getFirestore(app);
+} catch (e) {
+  console.error("Lỗi khởi tạo Firebase:", e);
+}
+
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'cua-hang-cua-toi';
 
 // --- DỮ LIỆU MẶC ĐỊNH (Khởi tạo lần đầu) ---
 const DEFAULT_CATEGORIES = ['Công nghệ', 'Thời trang', 'Phụ kiện'];
@@ -126,6 +137,7 @@ export default function App() {
 
   // --- 1. KHỞI TẠO USER ---
   useEffect(() => {
+    if (!auth) return;
     const initAuth = async () => {
       try {
         if (typeof __initial_auth_token !== 'undefined' && __initial_auth_token) {
@@ -145,7 +157,7 @@ export default function App() {
 
   // --- 2. ĐỌC DỮ LIỆU TỪ FIREBASE THỜI GIAN THỰC ---
   useEffect(() => {
-    if (!user) return;
+    if (!user || !db) return;
 
     // Đọc danh mục
     const categoriesRef = doc(db, 'artifacts', appId, 'public', 'data', 'store_settings', 'categories');
@@ -286,6 +298,19 @@ export default function App() {
   // ==========================================
   // CÁC COMPONENT GIAO DIỆN CON
   // ==========================================
+
+  // Cảnh báo nếu đem code ra ngoài mà chưa điền cấu hình Firebase
+  if (!app || !firebaseConfig.apiKey) {
+    return (
+      <div className="min-h-screen flex flex-col items-center justify-center bg-gray-50 text-red-600 p-4 text-center">
+        <Shield className="h-16 w-16 mb-4 text-red-500" />
+        <h1 className="text-2xl font-bold mb-2">Chưa cấu hình Firebase!</h1>
+        <p className="text-gray-700 max-w-md">
+          Vui lòng mở file <b>src/App.jsx</b> và kiểm tra lại cấu hình Firebase của bạn.
+        </p>
+      </div>
+    );
+  }
 
   if (isLoading) {
     return (
